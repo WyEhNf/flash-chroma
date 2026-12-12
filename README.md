@@ -1,138 +1,93 @@
-# flash-chroma · 极速焕彩
+# FlashChroma · 极速焕彩
 
-2026-10-30：[RGB24热核补齐与同场复测](docs/stages/2026-10-30-rgb24-kernel.md)将八路独立查表、64像素打包与普通/流式写入接入单hpp；同表、同图、单线程长批次对照中，含分配配对耗时下降28.06%，纯核下降35.39%，两侧前后8项A/A均通过。原框架五对确认输出一致，精度与查表内存不变；原首次A/A失败完整保留。
+[2026 华为 Hackathon 第 16 题](PROBLEM.md) · 与 Rui Huang、Ni Shen 合作完成
 
-2026-10-30：[赛事框架快速调试](docs/framework-quickstart.md)接入新增的3DL/RGB8 `.bin` 框架，提供单线程、单hpp交付、全LUT域可选链拟合及精度—速度—内存矩阵。新增用户目录 `FlashChroma/run.ps1`，保留原模板和数据；[阶段报告](docs/stages/2026-10-30-framework-adaptation.md)说明四样图/补充百图、原框架计时复核和规定编译器/正式阈值未验证的边界。此入口强制单线程，不沿用旧工作台的四线程配置。
+FlashChroma 用于批量图像调色。为一组照片应用相同的调色方案时，每个像素都要依次经过四张三维颜色查找表（LUT）。同一种输入颜色无论出现在哪张照片、哪个位置，都会得到相同的输出。
 
-2026-10-29：[赛前快速调试指南](docs/event-quickstart.md)提供统一的 `init / doctor / fit / run` 入口，支持四张新LUT重新拟合、混合网格、固定整批参数、逐图精度门禁和失败回执。Windows运行 `.\start-event.ps1 -Mode studio` 打开[照片工作台](gui/README.md)：20张代表图片、18个LUT、17套组合，参数调整实际调用当前单头CPU库。另提供独立C++连续RGB8接入层和可校验的本机离线调试包；[本阶段验证与交付范围](docs/stages/2026-10-29-studio-event-ready.md)明确已测功能、官方协议/Threshold待确认及旧入口待修复事项。
+FlashChroma 先用稀疏网格近似这四张 LUT，再为每种 RGB8 颜色预计算结果。处理照片时，每个像素只需查一次表。预分配输出缓冲区后，独立加载与 AVX2 打包让单线程吞吐量达到原 gather 内核的 **1.55 倍**，输出逐字节一致。[查看测试条件与结果](#单线程性能)
 
-2026-10-28：[独立单头文件运行库](docs/single-header-runtime.md)提供 C++17 `.hpp` 与可选 C99 `.h`，支持连续三维偏好、硬预算、桌面/移动/嵌入式/可移植裁剪。专用查表、成块写出和并行后缀准备已迁入，见[性能修复与集中验证](docs/stages/2026-10-28-header-performance-repair.md)和[最新实测目录](report/data/p16-header-performance-20261028/catalog.json)。20种配置的本轮目录独立绑定新库；三方对照的A/A失败及与旧库残余差距如实保留，尚不宣称稳定追平。原[单头阶段报告](docs/stages/2026-10-27-p16-frontier-header.md)与历史证据保留。构建/选择入口为 `pixi run --locked build-header`、`pixi run --locked frontier --help`。
+## 快速体验
 
-当前版本的算法、批次性能与运行内存见[CPU版本性能与方法总结](docs/p16-cpu-performance-summary.md)。
-
-2026-10-27：当前推荐的[CPU评分候选入口](submission/README.md)已整合最新研究，默认373a＋AVX2，均值优先档为max_first；提供固定模型包、百图mean严格门、完整计时和运行内存账单。使用`pixi run --locked build-score`构建，`pixi run --locked score --help`查看入口。固定Cinema模型是回归示例，新LUT必须重新拟合；官方分数和Xeon6140成绩尚未获得。
-
-将四张 `256³` RGB8 LUT 拟合为四张边长 `17–33` 的稀疏 LUT，并在图像上执行逐级整数色彩映射。Python 负责离线拟合和验收，C++17 负责运行时；默认构建提供标量回退、运行时检测的 AVX2 后端、OpenMP 和独立的完整色域拟合库。
-
-本项目源于 2026 Hackathon 第 16 题。仓库中的数据与报告包含模拟场景和历史实验，不能据此推断官方验收结果或比赛分数。题目与待确认规则见 [PROBLEM.md](PROBLEM.md)、[DECISION.md](DECISION.md)。
-
-## 获取与验证
-
-主开发环境为 **Linux x86_64**；Windows 使用 WSL2。安装 [Pixi](https://pixi.prefix.dev/latest/installation/)，在仓库根目录运行：
+在 Linux x86-64 上安装 [Pixi](https://pixi.prefix.dev/latest/installation/) 0.81 或更高版本。Windows 用户可在 WSL2 中执行以下命令。
 
 ```bash
 git clone https://github.com/WyEhNf/flash-chroma.git
 cd flash-chroma
 pixi install --locked
-pixi run --locked test
-pixi run --locked lutlab info
+pixi run --locked gui
 ```
 
-`test` 构建到 `build/`，执行 C++ 全 `2²⁴` RGB 色域对照和全部 Python 契约测试，包括完整色域拟合库的独立验证。**不需要下载图像、生成实验数据或运行 benchmark。** `correctness` 是 `test` 的兼容别名，CI 与本机使用同一个入口。
+浏览器会打开本地工作台，默认地址为 `http://127.0.0.1:8765`。点击**一键运行示例**，即可用内置照片和「自然暖调」预设生成结果，无需另备 LUT。
 
-默认环境只安装 CPU 构建和测试依赖。可选功能按需使用：
+<p align="center">
+  <a href="report/data/gui-v1/workbench.png"><img src="report/data/gui-v1/workbench.png" width="560" alt="FlashChroma 调色工作台，拖动分割线对比原图与调色结果"></a>
+</p>
 
-| 用途 | 命令 | 构建或依赖范围 |
+拖动分割线查看调色前后的变化。切换到**误差热图**，可以看到稀疏模型与原始四张 LUT 的输出在哪些区域差异最大。下载结果包可获得图片、模型和误差报告。[工作台使用说明](docs/stages/2026-10-18-local-gui.md)
+
+## 从四级调色到一次查表
+
+Python 工具把四张 `256³` 的 LUT 分别拟合成稀疏网格，每条轴保留 17 到 33 个节点。C++17 运行库提供以下两种常用执行方式。
+
+| 执行方式 | 每个像素的计算 | 适用场景 |
 | --- | --- | --- |
-| 默认完整正确性门禁 | `pixi run --locked test` | `build/`；C++17、AVX2、OpenMP、完整色域拟合库 |
-| 验证纯标量回退 | `pixi run --locked test-scalar` | `build-scalar/`；禁用 AVX2 与 OpenMP |
-| 验证可选 SIMD 后端 | `pixi run --locked -e simd test-simd` | `build-simd/`；额外安装 Zig、Rust、C++ SIMD 工具链 |
-| 绘图、历史报告数据生成 | `pixi run --locked -e plots python scripts/build_typst_data.py` | 额外安装无 GUI 的 Matplotlib；需要对应历史日志 |
-| 机器学习路线探索 | `pixi run --locked -e ml routes` | 额外安装 PyTorch CPU；需要实验数据 |
+| `Sparse`（默认） | 逐级做四面体插值，每级输出舍入到 RGB8 | 内存有限，或经常更换调色方案 |
+| `DirectRGB24` | 用输入颜色索引预计算表，取回 3 个字节 | 调色方案固定，可用额外内存换取更高吞吐量 |
 
-GitHub Actions 对 PR（含 Draft）、`main` push 和手动触发运行默认与标量回退正确性检查。CUDA、可选 SIMD、Docker 镜像与嵌入式 QEMU 均不属于当前 CI 门禁；配置、覆盖和原生 CMake 用法见 [TOOLCHAIN.md](TOOLCHAIN.md)。
+`DirectRGB24` 对全部 `256³` 种输入颜色执行一次拟合后的四级变换，表中有效数据占 **48 MiB**。这张表精确复现稀疏模型的逐级舍入结果。稀疏拟合相对原始 LUT 的误差仍然存在，项目用 RGB 空间中的欧氏距离衡量它。
 
-嵌入式目标另提供 [C99 / FreeRTOS / Linux 方案（WIP）](embedded/README.md)：不依赖堆分配、文件系统或 C++ 运行时，直接读取 `.slut` 模型。默认门禁含桌面全 RGB 色域互操作验证；Cortex-M3/FreeRTOS、RV32/FreeRTOS 和 Cortex-A53/Linux 的 QEMU 验证需按该说明在本地执行，不再是 CI 门禁。实板尚未验证。
+### AVX2 如何处理不连续的读取
 
-## 使用四张实际 LUT
+相邻像素的颜色可能相差很大，对应的表项也可能相距很远。[RGB24 内核](src/flash_chroma_direct.inc) 将分散读取和连续写回分开处理。
 
-也可启动[本地色彩工作台 GUI](docs/stages/2026-10-18-local-gui.md)：`pixi run --locked gui`（已有 Python 环境可用 `PYTHONPATH=python python -m lutlab gui`）。界面支持图片选择/上传、四级 `.lut256`/`.slut` 配置、稀疏拟合、分割对比、误差热图和模型/图片导出；内置数值示例。默认仅监听本机，不需要前端构建。误差只统计当前图片，且必须具备全部完整 LUT 参考。
+1. **独立查表。** 原内核用 `VPGATHERDD` 一次读取 8 个表项。新内核发出 8 次独立的 32 位标量加载，让 CPU 可以重叠处理这些读取。
+2. **压紧 RGB 字节。** 每次加载得到 3 个颜色字节和 1 个多余字节。`VPSHUFB` 在两个 128 位通道内分别跳过多余字节，8 个像素共保留 24 字节。
+3. **连续写回。** 主循环用 `VPERMD`、混合和通道置换指令把 64 个像素拼成 192 字节，再分 6 次连续写入，每次 32 字节。
 
-统一接口为 `python -m lutlab`，Pixi 提供自动构建的 `lutlab` 任务。以下四个输入文件由调用者提供，必须符合仓库的原始 RGB8 LUT 格式：
+## 单线程性能
+
+在 AMD Ryzen 9 8945HX 上，用同一份四级模型、同一张 RGB24 表和同一组 100 张照片对比两个 AVX2 内核。测试环境为 Windows 11、MinGW GCC 15.2、C++17、`-O3`，关闭 OpenMP。
+
+| 计时范围 | 原 gather 内核 | 分块写回内核 | 配对吞吐量比 |
+| --- | ---: | ---: | ---: |
+| 预分配输出缓冲区 | 217.9 ms | 139.3 ms | **1.55×** |
+| 包含输出分配和清零 | 259.6 ms | 184.6 ms | **1.39×** |
+
+耗时为每 100 张图的中位数。每个样本连续处理同一组照片 3 遍后取平均，吞吐量倍数取 7 轮配对比值的中位数。两组计时均排除模型拟合和建表时间。
+
+首次短批次测试的波动超过预设的 5% 上限。表中采用通过稳定性检查的长批次复测结果，全部输出逐字节一致。[测试方法与首次记录](docs/stages/2026-10-30-rgb24-kernel.md) · [原始数据](report/data/p16-rgb24-optimization-20261030/evidence/rgb24-regression-photos-100-20261030-long/summary.json)
+
+## 使用自己的 LUT
+
+按执行顺序准备四个原始 `.lut256` 文件。每个文件包含 `256³` 个 RGB8 三元组，共 50,331,648 字节，输入索引中 B 变化最快。以下示例按顺序拟合四个 `33³` 模型。
 
 ```bash
 pixi run --locked lutlab fit \
   --inputs stage1.lut256 stage2.lut256 stage3.lut256 stage4.lut256 \
-  --grid dp --method ls_tetra_jitter --mode seq
+  --m 33 --grid uniform --method sample --mode seq
 ```
 
-命令输出模型批次目录和四张 `.slut` 路径；随后把这些路径按阶段顺序传给 `apply`、`cube`、`verify`、`validate` 或 `accept`。例如查看图片映射参数：
+将下方的 `MODEL_DIR` 设为输出中 `stage1.slut` 所在的目录，即可把四个 `.slut` 模型应用到仓库中的示例照片，生成 `output.png`。
 
 ```bash
-pixi run --locked lutlab apply --help
-pixi run --locked lutlab validate --help
-pixi run --locked lutlab accept --help
+MODEL_DIR=/path/to/model-batch
+pixi run --locked lutlab apply \
+  --models "$MODEL_DIR"/stage{1,2,3,4}.slut \
+  --input assets/photos/kodak/rgb8-1024x768/kodim03.png \
+  --output output.png
 ```
 
-模型批次以输入内容、算法参数、源码及环境指纹标识，不应手工覆盖已发布批次。四级独立模型是默认语义；残差或单级复合研究需要显式授权开关。当前采用欧氏 RGB 距离，阈值、统计口径和计时边界须按实际任务确认。
+同一组模型可以重复处理多张照片。更换原始 LUT 后需重新拟合。上面的命令演示通用映射流程，基准中的 `DirectRGB24` 由[单头文件运行库](docs/single-header-runtime.md)提供。
 
-已有带来源和哈希记录的 [100 张日常照片](assets/photos/README.md)，包含 Kodak、DPED 和 DIV2K 子集，可显式传入 `assets/photos/eval.txt`。它们不自动替换模拟数据清单，也不替代全色域验收；各来源的使用范围见样本说明。
-
-[hack image/LUT 压力子集](datasets/problem16-hack-v1/README.md)提供独立的边界配方、同像素多重集图片及小型整数回放，通过 `python -m lutlab hackset` 构造和核对；拟合矩阵与全色域压力评价仍需显式执行。
-
-当前统一入口是[合并数据集 v1](datasets/problem16-unified-v1/README.md)：原语料、历史控制、两批压力子集和自然照片合计登记 274 个 LUT case、455 份不同图片内容。`python -m lutlab dataset` 提供命名空间查询、分队列核对和原合成图恢复；保留旧划分和 7,917 项计划，不自动转移历史验收资格。
-
-## 模拟数据与实验
-
-模拟场景只用于本地研究。以下命令会下载 Kodak 图片并生成图像、四级 LUT 与清单，占用较多时间和磁盘空间；它们不属于首次构建或 CI：
+## 验证与接入
 
 ```bash
-pixi run --locked gen-data --scenarios isp-0
-pixi run --locked verify-data --scenario isp-0
-pixi run --locked fit --scenario isp-0 --m 18 --method ls_tetra_int --mode seq
-pixi run --locked select --scenario isp-0 --m 18 --profiles tetra \
-  --threshold 2.0 --metric mean --constraint-scope both --threads 4 --reps 3
+pixi run --locked test         # 默认 CPU 实现与 Python 测试
+pixi run --locked test-scalar  # 关闭 AVX2 和 OpenMP 的标量回退
+pixi run --locked test-header  # 单头文件运行库与 RGB24 边界测试
 ```
 
-这里的 `2.0` 仅为本地示例，比较使用未舍入统计量和严格 `<`。数据来源与重建说明见 [DATA.md](DATA.md)。性能比较应固定模型、输入、机器、构建参数、线程数和计时边界；CI 通过只证明所覆盖的正确性条件。
-
-## 真实 RAW 工作台（实验）
-
-本地GUI可浏览三家摄影机的真实结果，拖动比较参考/原生画面，查看逐帧SDR/HDR预览、误差和任务日志，并创建独立处理/导出任务。Windows在仓库根目录执行 `.\start-gui.ps1`。依赖、运行范围和当前WSL限制见 [GUI说明](gui/README.md)及[阶段验证](docs/stages/2026-10-23-camera-workflow-gui.md)。这不改变现有RGB8精度合同或代表高精度HDR/三倍性能已验收。
-
-本机现有[WSL低内存配置与验证](docs/stages/2026-10-23-wsl-memory-budget.md)：1GB、4核、F盘交换，三家首帧的12路输出与原结果SHA一致，空闲后虚拟机自动释放；完整52帧仍需额外空间与单独验收。
-
-## Docker
-
-```bash
-docker build -t flash-chroma .
-docker run --rm flash-chroma
-```
-
-镜像固定 Pixi 版本，仅按锁文件安装默认环境，并运行同一 `test` 门禁。本机构建目录、Pixi 环境、实验数据与日志不进入构建上下文。直接运行镜像即可验证，不必挂载整个仓库覆盖容器中的依赖和构建产物。
-
-## 当前研究成果与检查点
-
-本次已整合 R28–R51 的分类语料、策略比较、C99/结构化 AVX2 后端、ROM 导出与阶段证据。[研究进展](docs/research-progress-r28-r51.md)保留各阶段的已测结论；性能收益仅适用于其声明的输入、机器和资源。
-
-2026-10-16 同步快照：原矩阵已尝试 **4,471/7,917** 项，包含 4,465 条有效色域观测、6 项拟合阶段失败，不能全部称为通过。控制器因一个 case 任务退出而停止，检查点已保留；完整训练、联合规则冻结和留出评价尚未完成。[机器可读检查点](datasets/problem16-v1/matrix-checkpoint.json)。
-
-- 200 条四级 LUT 链、320 张分类合成图及 23 组探针已完成数据审计；逐 case 台账分别维护质量、容量和已验证的速度选择。
-- 混合阶段容量在 18 个已测曲线训练源中，让 9 个源降低最优 mean，另 4 个在相同 mean 下节省节点存储。[方法与边界](docs/r47-mixed-capacity.md)。
-- 独立 C99 核心与 ROM 导出支持端侧部署。[部署说明](portable/README.md)。实体手机速度与功耗尚未测量。
-- 有界 CG 续算恢复一个拟合失败，并通过 CPU/CUDA/C99 完整色域一致性核对；该噪声模型误差仍高，没有替换精度冠军。[全部指标](docs/r51-bounded-cg-recovery.md)。
-
-远端新增的 100 张自然照片保留独立来源与清单。历史 R28–R51 结果仍绑定各自图集，不能视作已对新照片队列全量重测。现有完整 PDF 仍为 R27 冻结范围，后续阶段见文档与证据归档。
-
-## 项目导航
-
-| 路径 | 内容 |
-| --- | --- |
-| [AGENTS.md](AGENTS.md) | Agent 交流、授权、语言与证据规范 |
-| [TOOLCHAIN.md](TOOLCHAIN.md) | 当前构建配置、测试入口、依赖环境与 CI |
-| [portable](portable/README.md) | 无堆分配的 C99 映射核心与 ROM 部署 |
-| [python/lutlab](python/lutlab) | 拟合、模型格式、验收与统一 CLI |
-| [cpp](cpp)、[gpu](gpu)、[zig](zig)、[rust](rust) | CPU、可选 CUDA 和可选 SIMD 实现 |
-| [tests](tests)、[cpp/tests](cpp/tests) | Python 契约与 C++ 内核正确性测试 |
-| [embedded](embedded/README.md) | 独立 C99 运行时，Cortex-M3/RV32 FreeRTOS 与 Cortex-A53 Linux 的本地 QEMU 验证（WIP） |
-| [docs/README.md](docs/README.md) | 技术文档、R17–R51 阶段实验与报告索引 |
-| [docs/LOGGING.md](docs/LOGGING.md) | 独立实验日志与团队交接 |
-| [report/README.md](report/README.md) | 冻结报告、数据证据与重建边界 |
-| [assets/LUT](assets/LUT/README.md) | 68 份外部 LUT、来源锁定与授权信息 |
-| [现成 LUT 研究报告](artifacts/local-lut-study/20261016/report.md) | PR #9 的 22 种配置、单级及四级研究摘要与适用边界 |
-| [本轮同步与后续建议](docs/stages/2026-10-16-sync-pr-roadmap.md) | 主干整合、验证记录与后续阶段验收建议 |
-| [工程对齐阶段](docs/stages/2026-10-16-engineering-alignment.md) | 基线/续跑/账本修复、C99 共同契约及验证边界 |
-| [误差来源研究](docs/stages/2026-10-16-error-causes.md) | 四例全色域归因、固定表示下界、加权/整数精化及照片退化 |
-| [PR #9 基线勘误](report/data/pr9-baseline-correction/correction.json) | 保留原始测量，另存 8/68 行派生基线修正 |
-
-`data/`、`build/`、`build-*/`、`.pixi/`、`logs/` 与通常的 `artifacts/` 内容是本机产物；`artifacts/local-lut-study/20261016/` 中已纳入版本控制的精简研究证据是例外。历史报告中的分支名、硬件和性能数字描述对应实验阶段；当前开发流程以本 README、工具链说明与仓库配置为准。
+- **部署** · [C++17 单头文件](include/flash_chroma.hpp) · [C99 单头文件](include/flash_chroma_c.h) · [嵌入式示例](embedded/README.md)
+- **开发** · [构建、Docker 与 CI](TOOLCHAIN.md) · [Windows 照片工作台](gui/README.md) · [赛事框架](docs/framework-quickstart.md)
+- **数据** · [照片与使用范围](assets/photos/README.md) · [LUT 来源与许可](assets/LUT/README.md) · [压力测试](datasets/problem16-hack-v1/README.md)
+- **研究** · [技术文档](docs/README.md) · [阶段记录](docs/stages/) · [实验报告与数据](report/README.md)
